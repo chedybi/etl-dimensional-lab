@@ -25,3 +25,7 @@ dist-ssr
 
 output/
 /*.png        
+python/.venv/
+python/output_python/
+__pycache__/
+.pytest_cache/
