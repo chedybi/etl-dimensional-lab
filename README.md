@@ -5,7 +5,7 @@
 Pipeline ETL qui transforme un fichier Excel volontairement « sale » (tickets de support **fictifs**) en un **modèle dimensionnel propre** : extraction, nettoyage et validation, puis chargement en schéma en étoile. Le projet existe sous deux formes : une **interface React** pour explorer le résultat, et un **script en ligne de commande** exécuté automatiquement par GitHub Actions.
 
 ![Accueil](docs/Accueil.png)
-![Schéma en étoile](docs/schéma-Etoile.png)
+![Schéma en étoile](docs/Schéma-Etoile.png)
 ![Integrite Referentielle](docs/Integrite.png)
 
 ## Le pipeline

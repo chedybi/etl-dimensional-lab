@@ -1,0 +1,183 @@
+PROCESSUS DATAOPS - PROJET etl-dimensional-lab
+==============================================
+
+Objectif : industrialiser un pipeline ETL existant (Excel de tickets de support
+vers un modèle en étoile) en ajoutant tests, exécution automatique, garde-fous
+qualité, versionnage, intégration continue et documentation.
+Le code ETL lui-même (extract, transform, load) n'est pas détaillé ici.
+
+Résultat final : 13 tests automatiques, un script en ligne de commande avec
+garde-fous, un dépôt GitHub public, une intégration continue qui passe au vert
+et un README avec badge et captures.
+
+
+ÉTAPE 1 - PRÉPARER L'ENVIRONNEMENT
+----------------------------------
+- Installer Node.js 22 LTS (remplace Node 18). Ignorer l'installation facultative
+  des outils natifs proposée à la fin de l'installateur (Python, Build Tools).
+- Fermer et rouvrir VS Code, puis vérifier les versions :
+      node -v        (attendu : v22.x.x)
+      npm -v
+- Réinstaller les dépendances et relancer l'application pour confirmer que
+  l'interface fonctionne toujours :
+      npm install
+      npm run dev
+
+
+ÉTAPE 2 - RENDRE LE MOTEUR ETL EXÉCUTABLE HORS NAVIGATEUR
+---------------------------------------------------------
+- extract.js : séparer la lecture du fichier de l'extraction elle-même.
+    * extractFromBuffer(buffer, fileName) : coeur de l'extraction, utilisable dans
+      le navigateur et dans Node.
+    * extractTickets(file) : simple adaptateur pour l'interface React (appelle
+      extractFromBuffer avec file.arrayBuffer()).
+  L'interface continue de fonctionner sans modification.
+- transform.js : écrire l'import des règles avec son extension
+      from "./rules.js"
+  (Node l'exige ; Vite et Vitest l'acceptent aussi).
+
+
+ÉTAPE 3 - TESTS AUTOMATIQUES
+----------------------------
+- Installer Vitest :
+      npm install -D vitest
+- Copier le fichier Excel de référence dans le projet :
+      tests/fixtures/tickets_support_sale.xlsx
+- Ajouter le script dans package.json (section "scripts") :
+      "test": "vitest run"
+- Créer src/etl/pipeline.test.js (le nom doit se terminer par .test.js).
+  13 tests répartis ainsi :
+    * Extract (1) : 61 lignes brutes, dernière ligne = TOTAL (ligne 62).
+    * Transform (3) : 61 lues -> 51 valides, 8 rejetées, 2 ignorées ; types de
+      rejets (4 temps négatifs, 3 doublons exacts, 1 ID en conflit) ; lignes
+      ignorées (ligne vide, ligne TOTAL).
+    * parseDate (6) : les quatre formats de date, une date impossible, une
+      valeur vide.
+    * Load (3) : 51 faits sans clé orpheline, ID de ticket unique, membre
+      "Inconnu" dans la dimension date.
+- Lancer :
+      npm test
+  Résultat obtenu : 13 tests passés sur 13.
+
+
+ÉTAPE 4 - SCRIPT EN LIGNE DE COMMANDE
+-------------------------------------
+- Créer scripts/run-etl.js (dossier scripts à la racine du projet).
+- Ajouter dans package.json :
+      "etl": "node scripts/run-etl.js"
+- Le script enchaîne extraction, transformation et chargement sans navigateur,
+  puis écrit dans le dossier output/ :
+    * un fichier CSV par table (6 dimensions + la table de faits), séparateur ";",
+      lisible directement dans Excel ;
+    * rejets.csv : lignes rejetées avec leur motif ;
+    * tickets_modele_dimensionnel.xlsx : une feuille par table + une feuille Rejets ;
+    * load.sql : script SQL Server (DROP, CREATE TABLE avec clés primaires et
+      étrangères, INSERT par blocs de 500) ;
+    * quality-report.json : rapport de qualité de l'exécution.
+- Options : --input fichier.xlsx, --out dossier, --max-reject-rate 0.2
+- Lancer :
+      npm run etl
+
+
+ÉTAPE 5 - GARDE-FOUS QUALITÉ
+----------------------------
+Trois contrôles dans le script ; si l'un échoue, le script se termine avec le
+code de sortie 1 (ce qui fait échouer l'automatisation) :
+- Taux de rejet <= 20 % (valeur obtenue : 13,6 %).
+- Intégrité référentielle : 0 clé orpheline.
+- Au moins une ligne valide.
+Vérification du blocage :
+      npm run etl -- --max-reject-rate 0.1
+  -> le garde-fou "Taux de rejet" passe à ÉCHEC et le script signale l'échec.
+  Le code de sortie se lit avec : $LASTEXITCODE (1 en cas d'échec, 0 sinon).
+
+
+ÉTAPE 6 - VERSIONNAGE AVEC GIT
+------------------------------
+- Initialiser le dépôt : git init -b main
+- Compléter .gitignore avec :
+      output/
+      /*.png
+  (les fichiers générés et les captures de la racine ne sont pas versionnés).
+- Si Git demande une identité :
+      git config --global user.name "Nom"
+      git config --global user.email "adresse"
+- Préparer, contrôler, valider :
+      git add .
+      git status          (ni output/, ni node_modules, ni captures de la racine)
+      git commit -m "ETL tickets : extract, transform, load, tests et script CLI"
+  Premier commit : 24 fichiers.
+
+
+ÉTAPE 7 - DÉPÔT GITHUB
+----------------------
+- Créer sur github.com (compte personnel) un dépôt public nommé
+  etl-dimensional-lab, vide (ni README, ni .gitignore, ni licence).
+- Relier et envoyer le code :
+      git remote add origin https://github.com/chedybi/etl-dimensional-lab.git
+      git push -u origin main
+
+
+ÉTAPE 8 - INTÉGRATION CONTINUE (GITHUB ACTIONS)
+-----------------------------------------------
+- Créer le fichier .github/workflows/etl.yml :
+    * Déclencheurs : push sur main, pull_request, lancement manuel.
+    * Machine : ubuntu-latest.
+    * Étapes : actions/checkout@v7, actions/setup-node@v7 (Node 22, cache npm),
+      npm ci, npm test, npm run etl, puis actions/upload-artifact@v7 (avec
+      "if: always()") pour conserver le dossier output/ sous le nom etl-output.
+    * Les versions @v7 des actions tournent sur Node 24 et suppriment
+      l'avertissement de dépréciation de Node 20.
+- Envoyer :
+      git add .
+      git commit -m "CI : tests et pipeline ETL"
+      git push
+- Vérifier dans l'onglet Actions : exécution verte (environ 18 secondes), résumé
+  Vitest "13 passes / 13 total", et section Artifacts contenant etl-output
+  (CSV, classeur Excel, load.sql, quality-report.json), téléchargeable en .zip.
+- Pour constater le blocage par un garde-fou en intégration continue : remplacer
+  temporairement "npm run etl" par "npm run etl -- --max-reject-rate 0.1" dans
+  le workflow, pousser (exécution rouge), puis remettre la ligne d'origine.
+
+
+ÉTAPE 9 - DOCUMENTATION
+-----------------------
+- Remplacer le README.md par défaut de Vite par un README du projet :
+    * titre et description du projet ;
+    * badge d'état du workflow "ETL pipeline" ;
+    * tableau du pipeline (extract.js, transform.js + rules.js, load.js) ;
+    * problèmes de qualité traités ;
+    * description du modèle en étoile ;
+    * commandes pour lancer le projet (npm install, npm run dev, npm test,
+      npm run etl) et options du script ;
+    * section DataOps (tests, garde-fous, intégration continue, artefacts) ;
+    * mention que toutes les données sont fictives.
+- Ajouter les captures dans le dossier docs/, avec des noms en minuscules, sans
+  accent ni espace (GitHub distingue les majuscules) :
+      docs/accueil.png
+      docs/schema-etoile.png
+      docs/integrite.png
+  et les référencer dans le README :
+      ![Accueil](docs/accueil.png)
+      ![Schéma en étoile](docs/schema-etoile.png)
+      ![Intégrité référentielle](docs/integrite.png)
+- Envoyer :
+      git add -A
+      git status
+      git commit -m "README : captures renommees"
+      git push
+
+
+ÉTAPE 10 - VÉRIFICATION FINALE SUR GITHUB
+-----------------------------------------
+- La page du dépôt affiche le README avec le badge vert et les trois images.
+- Le dossier docs/ contient les trois captures.
+- L'onglet Actions montre une exécution verte pour le dernier push.
+
+
+FINITIONS POSSIBLES
+-------------------
+- Renseigner la description du dépôt et des topics (etl, dataops, github-actions,
+  vitest, star-schema...).
+- Épingler le dépôt sur le profil GitHub.
+- Ajouter le projet au CV.
